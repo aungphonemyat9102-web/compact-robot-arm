@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Robot Arm</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--text:#1f1e1c;--muted:#66655f;--border:#dedcd3;--accent:#14745a;--on:#fff;--warn:#b03a08;--arm:#e07a3f}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1b1a;--card:#262625;--text:#ecebe6;--muted:#a8a79f;--border:#3d3d3a;--accent:#2bb589;--on:#0e2a21;--warn:#f2875c}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:16px/1.5 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text)}
+main{max-width:760px;margin:0 auto;padding:16px 16px 40px}
+header{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0}
+h1{font-size:21px;margin:0;flex:1 1 180px}h2{font-size:18px;margin:0 0 6px}p{margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:14px}
+button{font:inherit;padding:10px 14px;min-height:44px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+.go{background:var(--accent);border-color:var(--accent);color:var(--on)}.stop{background:var(--warn);border-color:var(--warn);color:#fff;font-weight:700}
+@media (prefers-color-scheme:dark){.stop{color:#2b1005}}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.muted{color:var(--muted);font-size:14px}.warn{color:var(--warn);font-weight:600}
+.row{display:grid;grid-template-columns:96px 1fr 52px;gap:6px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--border)}
+.row b{font-weight:600}.row span{text-align:right;font-variant-numeric:tabular-nums}
+.ends,.tools{grid-column:2}.tools{display:flex;gap:8px;flex-wrap:wrap}.tools button{padding:6px 12px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:-6px}
+input[type=range]:disabled{opacity:.35}input[type=range]{width:100%;height:28px;accent-color:var(--accent)}
+svg{width:100%;max-height:250px;display:block}
+.hold{display:flex;gap:10px}.hold button{flex:1;min-height:56px;font-weight:600;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.hold button.down{background:var(--accent);color:var(--on)}
+@media(max-width:480px){.hold{grid-column:1/-1}}
+#msg{min-height:24px;margin-bottom:10px}
+#log{font:12px/1.5 ui-monospace,Menlo,monospace;height:150px;overflow:auto;white-space:pre-wrap;color:var(--muted)}
+select{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)}
+@media(max-width:480px){.row{grid-template-columns:1fr 52px}.row input,.ends,.tools{grid-column:1/-1}}
+</style></head><body><main>
+<header><h1>New robot arm</h1><span id="status" class="muted">Connecting…</span>
+<button class="stop" onclick="stopAll()">STOP</button></header>
+<div id="msg" role="status" class="warn"></div>
+
+<section class="card" id="old" hidden><h2>The new program isn't answering</h2>
+<p>Keep the motor battery unplugged. The Arduino may still have the old program.</p></section>
+
+<section class="card" id="pic"><h2>Where the arm should be</h2>
+<svg viewBox="-150 -270 330 275" role="img" aria-label="Side view of the arm"><g id="draw"></g></svg>
+<p class="muted" style="margin:6px 0 0">Seen from the side. This is where the program thinks the arm is. The motors can't tell it their real position.</p></section>
+
+<section class="card" id="control" hidden><h2>Move the arm</h2>
+<p id="hint" class="muted"></p>
+<p id="spinTip" hidden><b>Hold a button to move, let go to stop.</b> The base and shoulder move fast and stop only where the motor can't turn any farther. <b>The shoulder can push the arm into the table or the base.</b> The elbow always goes up at full speed and down at medium speed. Pick the wrist speed here, and the arm remembers it. The gripper is always Fast. Each press lasts 0.9 seconds at most, and less when stronger. The program doesn't know where the elbow, wrist and gripper are, so <b>it can't stop the arm from hitting something</b>. Use short taps.</p>
+<div class="btns" id="allBtns"><button class="go" id="allOn" onclick="wakeAll()">Turn on all</button><button id="mid" onclick="job++;send('H')">Middle</button><button id="park" onclick="park()">Park</button>
+<label><span id="speedName">Wrist speed</span> <select id="speed" onchange="send('V '+this.value)"><option value="1">Slow</option><option value="2">Medium</option><option value="3">Fast</option><option value="4">Full</option></select></label></div>
+<div id="rows"></div>
+<div id="unlock" style="border-top:1px solid var(--border);padding-top:12px"><button class="go" id="unlockBtn" onclick="unlock()">They move the right way: unlock full range</button></div></section>
+
+<section class="card" id="offCard" hidden><h2>Finish</h2>
+<p><span id="parkTip">Press <b>Park</b> and wait until it stops. </span><b>Hold the arm with your hand</b> first. Turning the motors off lets the arm drop.</p>
+<div class="btns"><button onclick="off()" id="offBtn">I'm holding it: motors off</button>
+<button id="redo" onclick="redo()">Do the setup again</button></div></section>
+
+<section class="card"><details><summary>Messages</summary><div id="log"></div></details></section>
+</main><script>
+const $=i=>document.getElementById(i), ALL=31;
+const J=[{n:'Base',lo:-80,hi:80,a:'Right',b:'Left'},{n:'Shoulder',lo:-63,hi:40,a:'Back',b:'Forward'},{n:'Elbow',lo:-48,hi:48,a:'Up',b:'Down'},{n:'Wrist',lo:-63,hi:63,a:'Up',b:'Down'},{n:'Gripper',lo:-48,hi:48,a:'Close',b:'Open'}];
+let st=null,since=0,conn=false,drag=-1,timer=[],last=[0,0,0,0,0],asked=0,wakeAt=0,waking=-1,movedAt=0,queue=[];
+$('rows').innerHTML=J.map((j,i)=>`<div class="row"><b>${j.n}</b><input type="range" id="r${i}" aria-label="${j.n}" min="${j.lo}" max="${j.hi}" value="0"><div class="hold" id="h${i}" hidden>${i?`<button id="a${i}">◀ ${j.a}</button><button id="b${i}">${j.b} ▶</button>`:`<button id="b0">◀ ${j.b}</button><button id="a0">${j.a} ▶</button>`}</div><span id="v${i}">0°</span><div class="ends" id="e${i}"><i>${j.a}</i><i>${j.b}</i></div><div class="tools"><button class="go" id="on${i}" onclick="wake(${i})">Turn on</button><button id="sw${i}" onclick="send('D ${i}')">Wrong way? Swap</button><button id="m${i}" onclick="shift(${i},-2)" aria-label="${j.n} shift back">Shift −</button><button id="p${i}" onclick="shift(${i},2)" aria-label="${j.n} shift forward">Shift +</button></div></div>`).join('');
+async function send(c){try{const r=await fetch('/cmd',{method:'POST',body:c});const d=await r.json();if(!d.ok)$('msg').textContent='Not sent. The Arduino is not connected.';else if(!/^[?]/.test(c))$('msg').textContent='';}
+ catch(e){$('msg').textContent='The panel program is not running.';}}
+J.forEach((_,i)=>{const s=$('r'+i);s.oninput=()=>{job++;drag=i;$('v'+i).textContent=s.value+'°';clearTimeout(timer[i]);const go=()=>{last[i]=Date.now();send(`M ${i} ${s.value}`)};Date.now()-last[i]>200?go():timer[i]=setTimeout(go,200)};
+ s.onchange=()=>setTimeout(()=>{if(drag===i)drag=-1},900)});
+function draw(p){const R=Math.PI/180,s=(20+p[1])*R,a=s+(p[2]-40)*R,h=a+(25+p[3])*R;
+ const S=[-17.8,-99],E=[S[0]+78*Math.sin(s),S[1]-78*Math.cos(s)],W=[E[0]+46*Math.cos(a),E[1]+46*Math.sin(a)];
+ const H=(f,u)=>[W[0]+f*Math.cos(h)+u*Math.sin(h),W[1]+f*Math.sin(h)-u*Math.cos(h)];
+ const L=(a,b,w,c)=>`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+ const T=(x,y,t)=>`<text x="${x}" y="${y}" font-size="11" fill="var(--muted)" text-anchor="middle">${t}</text>`;
+ $('draw').innerHTML=L([-145,0],[175,0],2,'var(--border)')+`<rect x="-49" y="-56" width="98" height="56" rx="4" fill="var(--border)"/><rect x="-38" y="-122" width="33" height="66" rx="8" fill="var(--border)"/>`+L(S,E,20,'var(--muted)')+L(E,W,18,'var(--accent)')+L(W,H(48,0),20,'var(--arm)')+L(H(48,0),H(85,0),8,'var(--arm)')+[S,E,W].map(q=>`<circle cx="${q[0]}" cy="${q[1]}" r="4" fill="var(--card)"/>`).join('')+T(140,-8,'front →')+T(-110,-8,'← back');}
+draw([0,0,0,0,0]);
+function wake(i){waking=i;wakeAt=Date.now();send('W '+i);show()}
+function wakeAll(){queue=J.map((_,i)=>i).filter(i=>!((st.a|st.s)>>i&1))}
+function shift(i,d){send(`T ${i} ${Math.max(-20,Math.min(20,st.t[i]+d))}`)}
+async function unlock(){if(!confirm('Did the base and shoulder (and any joint with a slider) move the way the words say? The program uses this to avoid hitting the base.'))return;for(let i=0;i<5;i++)if(!(st.s>>i&1))await send('F '+i)}
+// Base, shoulder and 360 motors: repeat while held, one message at a time so the stop always comes last
+const held={};
+async function holdStart(i,d,b){if(held[i])return;const h=held[i]={d};b.classList.add('down');
+ while(held[i]===h){await send(`S ${i} ${d}`);await new Promise(r=>setTimeout(r,110))}
+ b.classList.remove('down');await send(`S ${i} 0`)}
+function holdStop(i){delete held[i]}
+function holdStopAll(){Object.keys(held).forEach(holdStop)}
+J.forEach((_,i)=>[['a',-1],['b',1]].forEach(([k,d])=>{const b=$(k+i);
+ b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);holdStart(i,d,b)};
+ b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>holdStop(i);b.oncontextmenu=e=>e.preventDefault();
+ b.onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDefault();holdStart(i,d,b)}};b.onkeyup=()=>holdStop(i)}));
+addEventListener('blur',holdStopAll);document.addEventListener('visibilitychange',holdStopAll);
+let job=0;
+// Lift the hand first, then lean back, then fold: all at once can get too close to the base
+async function park(){const me=++job,w=ms=>new Promise(r=>setTimeout(r,ms));
+ const until=async f=>{for(let k=0;k<120;k++){await w(250);if(me!==job||!st||st.a!==ALL)return false;if(f())return true}return false};
+ const W=Math.min(st.p[3],0),E=Math.min(st.p[2],0);
+ await send('M 3 '+W);await send('M 2 '+E);if(!await until(()=>st.p[3]===W&&st.p[2]===E))return;
+ await send('M 1 -63');if(!await until(()=>st.p[1]===-63))return;await send('K')}
+function stopAll(){holdStopAll();job++;queue=[];waking=-1;send('X')}
+function off(){holdStopAll();job++;queue=[];send('O')}
+function redo(){if(confirm('Turn all motors off and start the setup again? Hold the arm first.')){queue=[];send('O').then(()=>setTimeout(()=>send('R'),600))}}
+function show(){
+ if(!st)return;const full=(st.c|st.s)===ALL,allOn=(st.a|st.s)===ALL,mix=st.s>0;
+ if(waking>=0&&(st.a>>waking&1||Date.now()-wakeAt>5000))waking=-1;
+ const busy=waking>=0||Date.now()-movedAt<1200;
+ if(queue.length&&!busy)wake(queue.shift());
+ $('control').hidden=false;$('old').hidden=true;$('offCard').hidden=st.a===0;$('redo').hidden=!st.c;$('parkTip').hidden=!(full&&allOn)||mix;$('pic').hidden=mix;$('spinTip').hidden=!mix;
+ $('hint').textContent=allOn?(full?'':'Tap each button and watch the arm. For now the base and shoulder move only 15° each way.'):(mix?'Hold the arm. The shoulder and base turn on by themselves when the Arduino starts. After STOP or motors off, turn them on here.':'Hold the arm like the picture, then turn on a motor. It may jump a little.');
+ $('allOn').hidden=!full||allOn;$('allOn').disabled=busy||queue.length>0;$('mid').hidden=$('park').hidden=!(full&&allOn)||mix;$('unlock').hidden=full;$('unlockBtn').disabled=!allOn;
+ $('speed').value=st.v;$('speedName').textContent='Wrist speed';draw(st.p);
+ J.forEach((j,k)=>{const on=st.a>>k&1,s=$('r'+k);s.min=full?j.lo:-15;s.max=full?(k===1&&mix?20:j.hi):15;s.disabled=!on;
+  if(drag!==k){s.value=st.p[k];$('v'+k).textContent=st.p[k]+'°'}
+  const sp=st.s>>k&1,bt=sp||k<2;s.hidden=$('e'+k).hidden=!!bt;$('v'+k).hidden=!!sp;$('h'+k).hidden=!bt;$('a'+k).disabled=$('b'+k).disabled=!sp&&!on;const o=$('on'+k);o.hidden=!!on||!!sp;o.disabled=busy||queue.length>0;o.textContent=waking===k?'Turning on…':'Turn on';
+  $('sw'+k).hidden=sp?false:(!on||full);$('sw'+k).disabled=!sp&&busy;$('m'+k).hidden=$('p'+k).hidden=!on||full});
+}
+async function poll(){try{const r=await fetch('/log?since='+since);if(r.status===401){location.reload();return}const d=await r.json();
+ if(d.connected&&!conn){st=null;asked=Date.now();queue=[];waking=-1;setTimeout(()=>send('?'),2500)}
+ if(!d.connected){st=null;['control','offCard','old'].forEach(x=>$(x).hidden=true)}
+ conn=d.connected;$('status').textContent=conn?'Connected':'Plug the Arduino into this Mac';
+ const first=since===0;for(const l of d.lines){since=l.id;const t=l.text;
+  const m=t.match(/^J (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) A (\d+) C (\d+) D (\d+) T (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) V (\d)(?: S (\d+))?(?: E (\d))?$/);
+  if(m){const n=m.slice(1).map(Number);if(conn){if(!st||st.p.join()!==n.slice(0,5).join())movedAt=Date.now();st={p:n.slice(0,5),a:n[5],c:n[6],t:n.slice(8,13),v:n[13],s:n[14]||0,e:n[15]||0}}continue}
+  const w=t.match(/^OK turning on (\w+)$/);if(w&&!first){const k=J.findIndex(j=>j.n.toUpperCase()===w[1]);if(k>=0){waking=k;wakeAt=Date.now()}}
+  if(/^ERR/.test(t)&&!first){$('msg').textContent=t.slice(4,5).toUpperCase()+t.slice(5)+'.';drag=-1;waking=-1}
+  const e=document.createElement('div');e.textContent=t;$('log').append(e);while($('log').childNodes.length>200)$('log').firstChild.remove();$('log').scrollTop=1e6}
+ show();if(conn&&!st&&Date.now()-asked>6000)$('old').hidden=false;
+ }catch(e){$('status').textContent='Panel program not running'}setTimeout(poll,300)}
+poll();
+</script></body></html>
